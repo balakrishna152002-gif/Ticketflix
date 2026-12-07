@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../api";
-import { rupees } from "../../lib";
+import { api, type Amount } from "../../api";
+import { moneyList } from "../../lib";
 
 interface Stats {
-  revenue: number;
+  revenue: Amount[];
   bookings: number;
   seatsToday: number;
   customers: number;
@@ -19,7 +19,7 @@ export function Overview() {
   return (
     <>
       <div className="stats">
-        <div className="stat"><b>{rupees(data.revenue)}</b><span>Gross, confirmed bookings</span></div>
+        <div className="stat"><b>{moneyList(data.revenue)}</b><span>Gross, confirmed bookings</span></div>
         <div className="stat"><b>{data.bookings}</b><span>Bookings</span></div>
         <div className="stat"><b>{data.seatsToday}</b><span>Seats sold for today</span></div>
         <div className="stat"><b>{data.customers}</b><span>Customers</span></div>

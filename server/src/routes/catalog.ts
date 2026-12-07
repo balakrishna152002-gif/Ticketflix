@@ -4,7 +4,8 @@ import { isPlus } from "../auth.js";
 import { all, one } from "../db.js";
 import { HttpError, idParam, isoDate, notFound, parse, showStart } from "../http.js";
 import { subscribe } from "../live.js";
-import { BOOKING_WINDOW_DAYS, FEE_PER_SEAT, PLUS_DISCOUNT, PLUS_MONTHLY, ROWS, SEATS_PER_ROW, SLOTS, layout } from "../pricing.js";
+import { heldSeats, myHold, takenSeats } from "../seats.js";
+import { BOOKING_WINDOW_DAYS, CURRENCIES, PLUS_DISCOUNT, ROWS, SEATS_PER_ROW, SLOTS, asCurrency, layout } from "../pricing.js";
 
 export const catalogRouter = Router();
 
@@ -40,26 +41,21 @@ export function slotLabel(slot: string) {
   return SLOTS.find((s) => s.id === slot)?.label ?? slot;
 }
 
-export function takenSeats(showId: number, date: string): string[] {
-  return all<{ seat: string }>("SELECT seat FROM booked_seats WHERE show_id = ? AND show_date = ?", showId, date).map((r) => r.seat);
-}
-
-const dateParam = z.iso.date("Pick a valid date");
+export const dateParam = z.iso.date("Pick a valid date");
 
 catalogRouter.get("/meta", (_req, res) => {
   res.json({
     slots: SLOTS,
-    feePerSeat: FEE_PER_SEAT,
+    currencies: CURRENCIES,
     plusDiscount: PLUS_DISCOUNT,
-    plusMonthly: PLUS_MONTHLY,
     bookingWindow: BOOKING_WINDOW_DAYS,
     today: isoDate(new Date()),
   });
 });
 
 catalogRouter.get("/cities", (_req, res) => {
-  const rows = all<{ city: string; theatres: number }>(
-    "SELECT city, COUNT(*) AS theatres FROM theatres GROUP BY city COLLATE NOCASE ORDER BY city",
+  const rows = all<{ city: string; theatres: number; currency: string }>(
+    "SELECT city, COUNT(*) AS theatres, MAX(currency) AS currency FROM theatres GROUP BY city COLLATE NOCASE ORDER BY city",
   );
   res.json({ cities: rows });
 });
@@ -119,9 +115,9 @@ catalogRouter.get("/movies/:id/showtimes", (req, res) => {
   res.json({ date, theatres: [...theatres.values()] });
 });
 
-function loadShow(id: number) {
-  const show = one<{ id: number; screen: number; slot: string; movie_id: number; theatre_id: number; t_name: string; t_area: string; t_city: string }>(
-    `SELECT s.*, t.name AS t_name, t.area AS t_area, t.city AS t_city
+export function loadShow(id: number) {
+  const show = one<{ id: number; screen: number; slot: string; movie_id: number; theatre_id: number; t_name: string; t_area: string; t_city: string; t_currency: string }>(
+    `SELECT s.*, t.name AS t_name, t.area AS t_area, t.city AS t_city, t.currency AS t_currency
        FROM shows s JOIN theatres t ON t.id = s.theatre_id WHERE s.id = ?`,
     id,
   );
@@ -137,9 +133,12 @@ catalogRouter.get("/shows/:id", (req, res) => {
     show: { id: show.id, screen: show.screen, slot: show.slot, label: slotLabel(show.slot), date, started: showStart(date, show.slot).getTime() <= Date.now() },
     movie: toMovie(movie),
     theatre: { id: show.theatre_id, name: show.t_name, area: show.t_area, city: show.t_city },
-    layout: layout(),
+    currency: asCurrency(show.t_currency),
+    layout: layout(asCurrency(show.t_currency)),
     taken: takenSeats(show.id, date),
-    pricing: { feePerSeat: FEE_PER_SEAT, plusDiscount: PLUS_DISCOUNT, plus: isPlus(req.user) },
+    held: heldSeats(show.id, date, req.user?.id ?? 0),
+    hold: req.user ? myHold(show.id, date, req.user.id) : null,
+    pricing: { feePerSeat: CURRENCIES[asCurrency(show.t_currency)].feePerSeat, plusDiscount: PLUS_DISCOUNT, plus: isPlus(req.user) },
   });
 });
 

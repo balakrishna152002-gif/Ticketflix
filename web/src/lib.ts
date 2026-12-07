@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type Meta, type User } from "./api";
+import { api, type Amount, type Currency, type Meta, type User } from "./api";
 
 export function useMe() {
   const q = useQuery({ queryKey: ["me"], queryFn: () => api<{ user: User | null }>("/auth/me"), staleTime: 60_000 });
@@ -54,7 +54,34 @@ export function useCity(): string {
 
 // ---- formatting ----
 
-export const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+const formatters = new Map<string, Intl.NumberFormat>();
+
+/** Format an amount in minor units: money(95000, "INR") → ₹950, money(950, "EUR") → €9.50 */
+export function money(minor: number, currency: Currency = "INR") {
+  const whole = minor % 100 === 0;
+  const key = `${currency}:${whole}`;
+  let f = formatters.get(key);
+  if (!f) {
+    const decimals = currency === "INR" && whole ? 0 : 2;
+    f = new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-IE", { style: "currency", currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    formatters.set(key, f);
+  }
+  return f.format(minor / 100);
+}
+
+export const moneyList = (items: Amount[]) => (items.length ? items.map((a) => money(a.amount, a.currency)).join(" + ") : money(0));
+
+/** Currency used by the theatres in the chosen city (rupees until a city is picked). */
+export function useCityCurrency(): Currency {
+  const city = useCity();
+  const { data } = useQuery({ queryKey: ["cities"], queryFn: () => api<{ cities: { city: string; currency: Currency }[] }>("/cities") });
+  return data?.cities.find((c) => c.city.toLowerCase() === city.toLowerCase())?.currency ?? "INR";
+}
+
+/** SQLite UTC timestamp → local "6:02 PM". */
+export function localTime(utc: string) {
+  return new Date(`${utc.replace(" ", "T")}Z`).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+}
 
 export function runtime(mins: number) {
   if (!mins) return "";

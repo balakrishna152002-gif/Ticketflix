@@ -38,7 +38,8 @@ db.exec(`
     name     TEXT NOT NULL,
     city     TEXT NOT NULL,
     area     TEXT NOT NULL DEFAULT '',
-    screens  INTEGER NOT NULL DEFAULT 1
+    screens  INTEGER NOT NULL DEFAULT 1,
+    currency TEXT NOT NULL DEFAULT 'INR'
   );
 
   CREATE TABLE IF NOT EXISTS shows (
@@ -67,7 +68,9 @@ db.exec(`
     discount   INTEGER NOT NULL DEFAULT 0,
     fee        INTEGER NOT NULL DEFAULT 0,
     total      INTEGER NOT NULL,
+    currency   TEXT NOT NULL DEFAULT 'INR',
     status     TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'cancelled')),
+    checked_in_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -79,6 +82,16 @@ db.exec(`
     PRIMARY KEY (show_id, show_date, seat)
   );
 
+  -- Seats someone is in the middle of paying for. Rows past expires_at (epoch ms) are ignored and swept.
+  CREATE TABLE IF NOT EXISTS seat_holds (
+    show_id    INTEGER NOT NULL,
+    show_date  TEXT NOT NULL,
+    seat       TEXT NOT NULL,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (show_id, show_date, seat)
+  );
+
   CREATE TABLE IF NOT EXISTS notices (
     id         INTEGER PRIMARY KEY,
     title      TEXT NOT NULL,
@@ -87,6 +100,12 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+
+// Older demo databases (rupees as whole numbers, no check-in column) can't be patched in place.
+const hasColumn = (table: string, col: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === col);
+if (!hasColumn("theatres", "currency") || !hasColumn("bookings", "checked_in_at")) {
+  throw new Error("This database is from an older version of Ticketflix. Run `npm run reset-db` and start again.");
+}
 
 type Params = SQLInputValue[];
 

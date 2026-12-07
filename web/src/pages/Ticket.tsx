@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, type Booking } from "../api";
-import { clock, longDate, rupees } from "../lib";
+import { QrCode } from "../components/QrCode";
+import { clock, localTime, longDate, money } from "../lib";
 
 export function TicketPage() {
   const { ref } = useParams();
@@ -39,6 +40,7 @@ export function TicketPage() {
 
       <article className={`ticket${cancelled ? " cancelled" : ""}`}>
         {cancelled && <span className="stamp">CANCELLED</span>}
+        {b.checkedInAt && <span className="stamp ok">ADMITTED {localTime(b.checkedInAt)}</span>}
         <div className="main">
           <div>
             <p className="eyebrow">{b.theatre.name}{b.theatre.city && ` · ${b.theatre.city}`}</p>
@@ -66,21 +68,21 @@ export function TicketPage() {
             <tbody>
               <tr>
                 <td>Tickets</td>
-                <td>{rupees(b.subtotal)}</td>
+                <td>{money(b.subtotal, b.currency)}</td>
               </tr>
               {b.discount > 0 && (
                 <tr>
                   <td>Plus discount</td>
-                  <td>−{rupees(b.discount)}</td>
+                  <td>−{money(b.discount, b.currency)}</td>
                 </tr>
               )}
               <tr>
                 <td>Fee</td>
-                <td>{rupees(b.fee)}</td>
+                <td>{money(b.fee, b.currency)}</td>
               </tr>
               <tr className="sum">
                 <td>{cancelled ? "Refunded" : "Paid"}</td>
-                <td>{rupees(b.total)}</td>
+                <td>{money(b.total, b.currency)}</td>
               </tr>
             </tbody>
           </table>
@@ -90,7 +92,7 @@ export function TicketPage() {
             <p className="eyebrow">Booking code</p>
             <p className="ref" style={{ marginTop: 4 }}>{b.ref}</p>
           </div>
-          <div className="barcode" aria-hidden />
+          {cancelled ? <div className="qr-void" aria-hidden /> : <QrCode value={b.ref} label={`QR code for booking ${b.ref}`} />}
           <p className="mono small faint">
             {b.seats.length} {b.seats.length === 1 ? "seat" : "seats"} · {b.slotLabel}
           </p>
@@ -101,7 +103,7 @@ export function TicketPage() {
         {b.cancellable &&
           (confirming ? (
             <div className="row">
-              <span>Cancel and refund {rupees(b.total)}? The seats go back on sale.</span>
+              <span>Cancel and refund {money(b.total, b.currency)}? The seats go back on sale.</span>
               <button className="btn danger small" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
                 Yes, cancel
               </button>

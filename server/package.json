@@ -7,7 +7,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node --disable-warning=ExperimentalWarning dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "reset-db": "tsx src/reset.ts"
+    "reset-db": "tsx src/reset.ts",
+    "test": "node --disable-warning=ExperimentalWarning --import tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",

@@ -17,6 +17,7 @@ interface TheatreRow {
   city: string;
   area: string;
   screens: number;
+  currency: string;
 }
 
 function myTheatre(userId: number) {
@@ -42,7 +43,7 @@ ownerRouter.get("/theatre", (req, res) => {
     t.id,
   )!;
   res.json({
-    theatre: { id: t.id, name: t.name, city: t.city, area: t.area, screens: t.screens },
+    theatre: { id: t.id, name: t.name, city: t.city, area: t.area, screens: t.screens, currency: t.currency },
     shows: shows.map((s) => ({ id: s.id, screen: s.screen, slot: s.slot, label: slotLabel(s.slot), movie: { id: s.movie_id, title: s.title }, todayBooked: s.today_booked })),
     movies,
     totals,
@@ -77,6 +78,37 @@ ownerRouter.delete("/shows/:id", (req, res) => {
   if (upcoming.n > 0) throw new HttpError(409, "People have already booked this slot. Remove it only after those shows are done.");
   run("DELETE FROM shows WHERE id = ?", id);
   res.status(204).end();
+});
+
+const checkInBody = z.object({
+  // Accept the bare code or anything containing it (e.g. a scanned URL).
+  code: z.string().trim().transform((v, ctx) => {
+    const m = /TF-[A-Z0-9]{4,12}/i.exec(v);
+    if (!m) {
+      ctx.addIssue({ code: "custom", message: "That doesn't look like a Ticketflix booking code" });
+      return z.NEVER;
+    }
+    return m[0].toUpperCase();
+  }),
+});
+
+ownerRouter.post("/checkin", (req, res) => {
+  const t = myTheatre(currentUser(req).id);
+  const { code } = parse(checkInBody, req.body);
+  const row = one<BookingRow>(`${BOOKING_SELECT} WHERE b.ref = ? AND b.theatre_id = ?`, code, t.id);
+  if (!row) throw new HttpError(404, `No booking ${code} at ${t.name}.`);
+  const booking = toBooking(row);
+  if (row.status === "cancelled") throw new HttpError(409, `${code} was cancelled.`);
+  const today = isoDate(new Date());
+  if (row.show_date !== today) {
+    throw new HttpError(409, `${code} is for ${row.show_date < today ? "a past show" : "a later date"} (${row.show_date}, ${row.slot}).`);
+  }
+  if (row.checked_in_at) {
+    res.status(409).json({ error: `${code} has already been checked in.`, booking });
+    return;
+  }
+  run("UPDATE bookings SET checked_in_at = datetime('now') WHERE id = ?", row.id);
+  res.json({ booking: toBooking(one<BookingRow>(`${BOOKING_SELECT} WHERE b.id = ?`, row.id)!) });
 });
 
 ownerRouter.get("/bookings", (req, res) => {

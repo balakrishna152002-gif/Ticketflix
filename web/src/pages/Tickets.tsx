@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Booking } from "../api";
 import { Poster } from "../components/Poster";
-import { clock, longDate, rupees } from "../lib";
+import { clock, longDate, money } from "../lib";
 
 export function TicketsPage() {
   const { data, isPending } = useQuery({ queryKey: ["bookings"], queryFn: () => api<{ bookings: Booking[] }>("/bookings") });
@@ -42,7 +42,7 @@ function List({ title, items, dim }: { title: string; items: Booking[]; dim?: bo
               </p>
             </div>
             <div style={{ textAlign: "right" }}>
-              {b.status === "cancelled" ? <span className="tag">Cancelled</span> : <span className="mono">{rupees(b.total)}</span>}
+              {b.status === "cancelled" ? <span className="tag">Cancelled</span> : <span className="mono">{money(b.total, b.currency)}</span>}
               <p className="mono small faint" style={{ marginTop: 4 }}>{b.ref}</p>
             </div>
           </Link>

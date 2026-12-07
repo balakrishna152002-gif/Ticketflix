@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, post, type Booking, type ShowDetail } from "../api";
+import { api, del, post, type Booking, type Hold, type ShowDetail } from "../api";
 import { Toast } from "../components/Layout";
-import { clock, longDate, rupees, useMe } from "../lib";
+import { clock, longDate, money, useMe } from "../lib";
 
 function storedPick(key: string): string[] {
   try {
@@ -27,9 +27,50 @@ export function SeatsPage() {
   const [reviewing, setReviewing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [flash, setFlash] = useState<string[]>([]);
+  const [hold, setHold] = useState<Hold | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const holdRef = useRef<Hold | null>(null);
+  holdRef.current = hold;
+  // Seats we've asked the server to hold but haven't heard back about. The live feed can announce
+  // our own hold before the request returns, and those seats mustn't look like someone else's.
+  const claimingRef = useRef<string[]>([]);
 
   const q = useQuery({ queryKey: ["show", id, date], queryFn: () => api<ShowDetail>(`/shows/${id}?date=${date}`) });
   const data = q.data;
+
+  // Coming back to the page mid-checkout: pick up the hold where it was.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !data) return;
+    resumed.current = true;
+    if (data.hold && data.hold.expiresAt > Date.now()) {
+      setHold(data.hold);
+      setPicked(data.hold.seats);
+      setReviewing(true);
+    }
+  }, [data]);
+
+  // Countdown, and letting go of the hold when it runs out.
+  useEffect(() => {
+    if (!hold) return;
+    const t = setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= hold.expiresAt) {
+        setHold(null);
+        setReviewing(false);
+        setToast("Your 5 minutes ran out, so the seats were released. Pick them again to continue.");
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [hold]);
+
+  // Leaving the page releases the hold so others can have the seats.
+  useEffect(() => {
+    return () => {
+      const h = holdRef.current;
+      if (h) fetch(`/api/bookings/hold?showId=${id}&date=${date}`, { method: "DELETE", keepalive: true }).catch(() => {});
+    };
+  }, [id, date]);
 
   useEffect(() => {
     try {
@@ -44,27 +85,62 @@ export function SeatsPage() {
     if (!id || !date) return;
     const es = new EventSource(`/api/shows/${id}/live?date=${date}`);
     es.addEventListener("seats", (e) => {
-      const { taken } = JSON.parse((e as MessageEvent).data) as { taken: string[] };
-      qc.setQueryData<ShowDetail>(["show", id, date], (old) => (old ? { ...old, taken } : old));
+      const { taken, held } = JSON.parse((e as MessageEvent).data) as { taken: string[]; held: string[] };
+      // The broadcast includes our own hold; those seats are still ours.
+      const mine = new Set([...(holdRef.current?.seats ?? []), ...claimingRef.current]);
+      qc.setQueryData<ShowDetail>(["show", id, date], (old) => (old ? { ...old, taken, held: held.filter((s) => !mine.has(s)) } : old));
     });
     return () => es.close();
   }, [id, date, qc]);
 
   const taken = useMemo(() => new Set(data?.taken ?? []), [data?.taken]);
+  const held = useMemo(() => new Set(data?.held ?? []), [data?.held]);
 
-  // If someone grabs a seat we had picked, drop it and say so.
+  const lock = useMutation({
+    mutationFn: () => {
+      claimingRef.current = picked;
+      return post<{ hold: Hold }>("/bookings/hold", { showId: Number(id), date, seats: picked });
+    },
+    onSuccess: ({ hold }) => {
+      const mine = new Set(hold.seats);
+      qc.setQueryData<ShowDetail>(["show", id, date], (old) => (old ? { ...old, held: old.held.filter((s) => !mine.has(s)) } : old));
+      holdRef.current = hold;
+      setHold(hold);
+      setNow(Date.now());
+      setReviewing(true);
+      requestAnimationFrame(() => document.getElementById("review")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    },
+    onError: (e) => {
+      setToast(e.message);
+      qc.invalidateQueries({ queryKey: ["show", id, date] });
+    },
+    onSettled: () => {
+      claimingRef.current = [];
+    },
+  });
+
+  // If someone grabs a seat we had picked (and haven't locked yet), drop it and say so.
   useEffect(() => {
-    const lost = picked.filter((s) => taken.has(s));
+    if (hold || lock.isPending) return;
+    const lost = picked.filter((s) => taken.has(s) || held.has(s));
     if (!lost.length) return;
-    setPicked((p) => p.filter((s) => !taken.has(s)));
+    setPicked((p) => p.filter((s) => !lost.includes(s)));
     setFlash(lost);
-    setToast(`${lost.join(", ")} just got booked by someone else.`);
+    setToast(`${lost.join(", ")} ${lost.some((s) => taken.has(s)) ? "just got booked" : "is being booked"} by someone else.`);
+  }, [taken, held, picked, hold, lock.isPending]);
+
+  async function release() {
     setReviewing(false);
-  }, [taken, picked]);
+    if (!hold) return;
+    setHold(null);
+    await del(`/bookings/hold?showId=${id}&date=${date}`).catch(() => {});
+  }
 
   const book = useMutation({
     mutationFn: () => post<{ booking: Booking }>("/bookings", { showId: Number(id), date, seats: picked }),
     onSuccess: ({ booking }) => {
+      holdRef.current = null;
+      setHold(null);
       sessionStorage.removeItem(pickKey);
       qc.invalidateQueries({ queryKey: ["bookings"] });
       navigate(`/tickets/${booking.ref}`, { state: { fresh: true } });
@@ -75,7 +151,8 @@ export function SeatsPage() {
   if (q.isError) return <div className="wrap empty">{q.error.message}</div>;
   if (!data) return <div className="wrap loading">Loading the hall…</div>;
 
-  const { layout, show, movie, theatre, pricing } = data;
+  const { layout, show, movie, theatre, pricing, currency } = data;
+  const fmt = (n: number) => money(n, currency);
   const tierOf = (row: string) => layout.tiers.find((t) => t.rows.includes(row))!;
   const subtotal = picked.reduce((sum, s) => sum + tierOf(s[0]!).price, 0);
   const isPlus = !!user?.plus;
@@ -83,8 +160,11 @@ export function SeatsPage() {
   const fee = isPlus ? 0 : pricing.feePerSeat * picked.length;
   const total = subtotal - discount + fee;
 
+  const secondsLeft = hold ? Math.max(0, Math.ceil((hold.expiresAt - now) / 1000)) : 0;
+  const countdown = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`;
+
   function toggle(seat: string) {
-    if (taken.has(seat)) return;
+    if (taken.has(seat) || held.has(seat) || reviewing) return;
     setPicked((p) => {
       if (p.includes(seat)) return p.filter((s) => s !== seat);
       if (p.length >= layout.maxSeats) {
@@ -118,6 +198,7 @@ export function SeatsPage() {
           <div className="legend">
             <span><i style={{ border: "1px solid var(--ink-3)" }} />Free</span>
             <span><i style={{ background: "var(--red)" }} />Yours</span>
+            <span><i className="held" />On hold</span>
             <span><i className="taken" />Taken</span>
           </div>
         </div>
@@ -134,7 +215,7 @@ export function SeatsPage() {
                   {firstOfTier && (
                     <div className="tier-label">
                       <span>{tier.label.toUpperCase()}</span>
-                      <span>{rupees(tier.price)}</span>
+                      <span>{fmt(tier.price)}</span>
                     </div>
                   )}
                   <div className="seat-row">
@@ -142,14 +223,15 @@ export function SeatsPage() {
                     {seatNums.map((n) => {
                       const seat = `${row}${n}`;
                       const isTaken = taken.has(seat);
+                      const isHeld = !isTaken && held.has(seat);
                       const on = picked.includes(seat);
                       return (
                         <Fragment key={seat}>
                           <button
-                            className={`seat${on ? " on" : ""}${isTaken ? " taken" : ""}${flash.includes(seat) ? " flash" : ""}`}
-                            disabled={isTaken || show.started}
+                            className={`seat${on ? " on" : ""}${isTaken ? " taken" : ""}${isHeld ? " held" : ""}${flash.includes(seat) ? " flash" : ""}`}
+                            disabled={isTaken || isHeld || show.started || (reviewing && !on)}
                             aria-pressed={on}
-                            aria-label={`Seat ${seat}, ${tier.label} ${rupees(tier.price)}${isTaken ? ", taken" : ""}`}
+                            aria-label={`Seat ${seat}, ${tier.label} ${fmt(tier.price)}${isTaken ? ", taken" : isHeld ? ", being booked" : ""}`}
                             onClick={() => toggle(seat)}
                           >
                             {n}
@@ -170,7 +252,15 @@ export function SeatsPage() {
 
         {reviewing && picked.length > 0 && (
           <div className="sheet" id="review" style={{ margin: "8px auto 24px" }}>
-            <h3>Check and pay</h3>
+            <div className="row" style={{ alignItems: "baseline" }}>
+              <h3>Check and pay</h3>
+              <span className="spacer" />
+              {hold && (
+                <span className={`hold-timer mono${secondsLeft <= 60 ? " red" : ""}`} role="timer" aria-label={`Seats held for ${countdown}`}>
+                  Held {countdown}
+                </span>
+              )}
+            </div>
             <p className="small muted" style={{ marginTop: 4 }}>
               {movie.title} · {longDate(show.date)}, {clock(show.slot)} · {theatre.name}
             </p>
@@ -183,40 +273,42 @@ export function SeatsPage() {
                       <td>
                         {t.label} × {n}
                       </td>
-                      <td>{rupees(n * t.price)}</td>
+                      <td>{fmt(n * t.price)}</td>
                     </tr>
                   ) : null;
                 })}
                 {discount > 0 && (
                   <tr>
                     <td>Plus discount</td>
-                    <td>−{rupees(discount)}</td>
+                    <td>−{fmt(discount)}</td>
                   </tr>
                 )}
                 <tr>
                   <td>Convenience fee{isPlus && <span className="faint small"> (waived on Plus)</span>}</td>
-                  <td>{rupees(fee)}</td>
+                  <td>{fmt(fee)}</td>
                 </tr>
                 <tr className="sum">
                   <td>Total</td>
-                  <td>{rupees(total)}</td>
+                  <td>{fmt(total)}</td>
                 </tr>
               </tbody>
             </table>
             {book.isError && <div className="error-box" style={{ marginTop: 14 }}>{book.error.message}</div>}
             {!isPlus && user?.role === "customer" && (
               <p className="small muted" style={{ marginTop: 14 }}>
-                On <Link to="/plus">Plus</Link> this would be {rupees(subtotal - Math.round(subtotal * pricing.plusDiscount))}.
+                On <Link to="/plus">Plus</Link> this would be {fmt(subtotal - Math.round(subtotal * pricing.plusDiscount))}.
               </p>
             )}
             <div className="row" style={{ marginTop: 18 }}>
-              <button className="btn ghost" onClick={() => setReviewing(false)}>Back</button>
+              <button className="btn ghost" onClick={release}>Change seats</button>
               <span className="spacer" />
               <button className="btn red" disabled={book.isPending} onClick={() => book.mutate()}>
-                {book.isPending ? "Booking…" : `Pay ${rupees(total)}`}
+                {book.isPending ? "Booking…" : `Pay ${fmt(total)}`}
               </button>
             </div>
-            <p className="faint small" style={{ marginTop: 12 }}>Demo checkout. No money is taken.</p>
+            <p className="faint small" style={{ marginTop: 12 }}>
+              Your seats are reserved for 5 minutes while you pay. Demo checkout, no money is taken.
+            </p>
           </div>
         )}
       </div>
@@ -230,7 +322,7 @@ export function SeatsPage() {
             </div>
           </div>
           <span className="spacer" />
-          <span className="total">{rupees(picked.length ? total : 0)}</span>
+          <span className="total">{fmt(picked.length ? total : 0)}</span>
           {!user ? (
             <Link className="btn red" to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} aria-disabled={!picked.length}>
               Sign in to book
@@ -240,13 +332,10 @@ export function SeatsPage() {
           ) : (
             <button
               className="btn red"
-              disabled={!picked.length || show.started}
-              onClick={() => {
-                setReviewing(true);
-                requestAnimationFrame(() => document.getElementById("review")?.scrollIntoView({ behavior: "smooth", block: "center" }));
-              }}
+              disabled={!picked.length || show.started || lock.isPending || reviewing}
+              onClick={() => lock.mutate()}
             >
-              Continue
+              {reviewing ? `Held ${countdown}` : lock.isPending ? "Holding…" : "Continue"}
             </button>
           )}
         </div>

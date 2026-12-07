@@ -28,11 +28,24 @@ export interface Slot {
   label: string;
 }
 
+export type Currency = "INR" | "EUR";
+
+export interface CurrencyPricing {
+  tiers: Record<string, number>;
+  feePerSeat: number;
+  plusMonthly: number;
+}
+
+/** Money amounts from the API are in minor units (paise / cents). */
+export interface Amount {
+  currency: Currency;
+  amount: number;
+}
+
 export interface Meta {
   slots: Slot[];
-  feePerSeat: number;
+  currencies: Record<Currency, CurrencyPricing>;
   plusDiscount: number;
-  plusMonthly: number;
   bookingWindow: { regular: number; plus: number };
   today: string;
 }
@@ -66,9 +79,19 @@ export interface ShowDetail {
   show: { id: number; screen: number; slot: string; label: string; date: string; started: boolean };
   movie: Movie;
   theatre: { id: number; name: string; area: string; city: string };
+  currency: Currency;
   layout: { rows: string[]; seatsPerRow: number; aislesAfter: number[]; tiers: Tier[]; maxSeats: number };
   taken: string[];
+  /** Seats other people are checking out right now. */
+  held: string[];
+  /** The viewer's own hold, if they're mid-checkout. */
+  hold: Hold | null;
   pricing: { feePerSeat: number; plusDiscount: number; plus: boolean };
+}
+
+export interface Hold {
+  seats: string[];
+  expiresAt: number;
 }
 
 export interface Booking {
@@ -84,7 +107,10 @@ export interface Booking {
   discount: number;
   fee: number;
   total: number;
+  currency: Currency;
   status: "confirmed" | "cancelled";
+  /** UTC "YYYY-MM-DD HH:MM:SS" when the owner scanned it in. */
+  checkedInAt: string | null;
   createdAt: string;
   past: boolean;
   cancellable: boolean;
@@ -103,6 +129,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The full error body, for endpoints that send extra detail alongside the message. */
+    public body: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -118,7 +146,7 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error ?? `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `Request failed (${res.status})`, data);
   return data as T;
 }
 

@@ -4,7 +4,7 @@ import { hashPassword } from "./auth.js";
 import { config } from "./config.js";
 import { one, run, transaction } from "./db.js";
 import { isoDate } from "./http.js";
-import { quote } from "./pricing.js";
+import { quote, type Currency } from "./pricing.js";
 
 // Demo data, carried over from the original PHP/MySQL dump and tidied up.
 // Every demo account uses the password below; see README.
@@ -48,8 +48,8 @@ export async function seedIfEmpty() {
     movie("Mission: Impossible", "English", 0, "U/A", "Action · Spy", "", null, "soon", inMonths(1));
     movie("Oppenheimer", "English", 0, "U/A", "Drama · History", "", null, "soon", inMonths(2));
 
-    const theatre = (owner: number, name: string, city: string, area: string, screens: number) =>
-      run("INSERT INTO theatres (owner_id, name, city, area, screens) VALUES (?, ?, ?, ?, ?)", owner, name, city, area, screens).id;
+    const theatre = (owner: number, name: string, city: string, area: string, screens: number, currency: Currency = "INR") =>
+      run("INSERT INTO theatres (owner_id, name, city, area, screens, currency) VALUES (?, ?, ?, ?, ?, ?)", owner, name, city, area, screens, currency).id;
     const tArjun = theatre(arjunOwner, "Arjun Movies", "Pathanamthitta", "Kadammanitta", 2);
     const tP = theatre(pOwner, "P Movies", "Pala", "Town centre", 2);
     const tPan = theatre(panOwner, "Pan Cinemas", "Alappuzha", "Mullakkal", 3);
@@ -67,19 +67,39 @@ export async function seedIfEmpty() {
     show(tP, m2018, 1, ALL);
     show(tP, mValiban, 2, ALL);
 
+    // Dublin: fictional cinemas in real neighbourhoods.
+    const dublin = [
+      { name: "Liffey Picture House", area: "Temple Bar", screens: 3, owner: "liffey@ticketflix.test", phone: "0871234501",
+        plan: [[mWick, 1, ALL], [m2018, 2, ["14:00", "18:00"]], [mNeymar, 3, ["10:30", "21:30"]]] },
+      { name: "Rathmines Lantern", area: "Rathmines", screens: 2, owner: "lantern@ticketflix.test", phone: "0871234502",
+        plan: [[mValiban, 1, ["14:00", "21:30"]], [mWick, 2, ["18:00", "21:30"]]] },
+      { name: "Smithfield Electric", area: "Smithfield", screens: 4, owner: "smithfield@ticketflix.test", phone: "0871234503",
+        plan: [[mWick, 1, ALL], [m2018, 2, ALL], [mValiban, 3, ["18:00", "21:30"]], [mNeymar, 4, ["14:00", "18:00"]]] },
+      { name: "Harbour Screen", area: "Dún Laoghaire", screens: 2, owner: "harbour@ticketflix.test", phone: "0871234504",
+        plan: [[m2018, 1, ["14:00", "18:00", "21:30"]], [mWick, 2, ["18:00", "21:30"]]] },
+      { name: "Northside Cinemas", area: "Swords", screens: 3, owner: "northside@ticketflix.test", phone: "0871234505",
+        plan: [[mValiban, 1, ALL], [mNeymar, 2, ["10:30", "14:00", "18:00"]], [mWick, 3, ["21:30"]]] },
+    ] as const;
+    let tLiffey = 0;
+    for (const c of dublin) {
+      const t = theatre(user(c.name, c.owner, "owner", c.phone), c.name, "Dublin", c.area, c.screens, "EUR");
+      tLiffey ||= t;
+      for (const [movieId, screen, slots] of c.plan) show(t, movieId, screen, [...slots]);
+    }
+
     // A few bookings so the seat maps and dashboards aren't empty.
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     const book = (userId: number, key: string, date: string, seats: string[], plus: boolean, n: number) => {
-      const s = one<{ id: number; movie_id: number; theatre_id: number; screen: number; slot: string; title: string; name: string }>(
-        "SELECT s.*, m.title, t.name FROM shows s JOIN movies m ON m.id = s.movie_id JOIN theatres t ON t.id = s.theatre_id WHERE s.id = ?",
+      const s = one<{ id: number; movie_id: number; theatre_id: number; screen: number; slot: string; title: string; name: string; currency: Currency }>(
+        "SELECT s.*, m.title, t.name, t.currency FROM shows s JOIN movies m ON m.id = s.movie_id JOIN theatres t ON t.id = s.theatre_id WHERE s.id = ?",
         shows[key]!,
       )!;
-      const p = quote(seats, plus);
+      const p = quote(seats, plus, s.currency);
       const id = run(
-        `INSERT INTO bookings (ref, user_id, show_id, movie_id, theatre_id, movie_title, theatre_name, screen, show_date, slot, seats, subtotal, discount, fee, total)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        `TF-DEMO${n}`, userId, s.id, s.movie_id, s.theatre_id, s.title, s.name, s.screen, date, s.slot, seats.join(","), p.subtotal, p.discount, p.fee, p.total,
+        `INSERT INTO bookings (ref, user_id, show_id, movie_id, theatre_id, movie_title, theatre_name, screen, show_date, slot, seats, subtotal, discount, fee, total, currency)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `TF-DEMO${n}`, userId, s.id, s.movie_id, s.theatre_id, s.title, s.name, s.screen, date, s.slot, seats.join(","), p.subtotal, p.discount, p.fee, p.total, s.currency,
       ).id;
       for (const seat of seats) run("INSERT INTO booked_seats (booking_id, show_id, show_date, seat) VALUES (?, ?, ?, ?)", id, s.id, date, seat);
     };
@@ -88,6 +108,11 @@ export async function seedIfEmpty() {
     book(jeena, `${tPan}-1-21:30`, tmr, ["F4", "F5", "F6"], false, 2);
     book(jeena, `${tArjun}-1-18:00`, tmr, ["J12", "J13"], false, 3);
     book(arjun, `${tP}-2-14:00`, tmr, ["E9", "E10", "E11", "E12"], true, 4);
+    book(jeena, `${tLiffey}-1-21:30`, tmr, ["H7", "H8"], false, 5);
+    // Tonight's shows, so the owner check-in screen has something to scan.
+    const today = isoDate(new Date());
+    book(jeena, `${tPan}-1-21:30`, today, ["G10", "G11"], false, 6);
+    book(arjun, `${tLiffey}-1-21:30`, today, ["J8", "J9"], true, 7);
 
     run("INSERT INTO notices (title, body, audience) VALUES (?, ?, ?)", "Welcome to the new Ticketflix", "Faster seat picking, live seat updates and cancellations up to 2 hours before the show.", "everyone");
     run("INSERT INTO notices (title, body, audience) VALUES (?, ?, ?)", "Plus members book first", "Plus members can now book up to 14 days ahead, a week before everyone else.", "plus");

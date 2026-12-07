@@ -8,6 +8,7 @@ import { hashPassword, isPlus, requireUser, type UserRow } from "../auth.js";
 import { config } from "../config.js";
 import { all, one, run, transaction } from "../db.js";
 import { HttpError, idParam, isoDate, notFound, parse } from "../http.js";
+import { CURRENCY_CODES, asCurrency } from "../pricing.js";
 import { BOOKING_SELECT, toBooking, type BookingRow } from "./bookings.js";
 import { toMovie, type MovieRow } from "./catalog.js";
 
@@ -35,7 +36,9 @@ adminRouter.get("/stats", (_req, res) => {
   const today = isoDate(new Date());
   const q = <T>(sql: string, ...p: string[]) => one<T>(sql, ...p)!;
   res.json({
-    revenue: q<{ v: number }>("SELECT COALESCE(SUM(total), 0) AS v FROM bookings WHERE status = 'confirmed'").v,
+    revenue: all<{ currency: string; amount: number }>(
+      "SELECT currency, SUM(total) AS amount FROM bookings WHERE status = 'confirmed' GROUP BY currency ORDER BY currency",
+    ),
     bookings: q<{ v: number }>("SELECT COUNT(*) AS v FROM bookings WHERE status = 'confirmed'").v,
     seatsToday: q<{ v: number }>("SELECT COUNT(*) AS v FROM booked_seats WHERE show_date = ?", today).v,
     customers: q<{ v: number }>("SELECT COUNT(*) AS v FROM users WHERE role = 'customer'").v,
@@ -137,16 +140,17 @@ const theatreBody = z.object({
   ownerName: z.string().trim().max(60).optional(),
   ownerEmail: z.email().trim().toLowerCase(),
   ownerPassword: z.string().min(8, "Owner password needs 8+ characters").optional().or(z.literal("")),
+  currency: z.enum(CURRENCY_CODES).optional().or(z.literal("")),
 });
 
 adminRouter.get("/theatres", (_req, res) => {
-  const rows = all<{ id: number; name: string; city: string; area: string; screens: number; owner_name: string; owner_email: string; shows: number }>(
+  const rows = all<{ id: number; name: string; city: string; area: string; screens: number; currency: string; owner_name: string; owner_email: string; shows: number }>(
     `SELECT t.*, u.name AS owner_name, u.email AS owner_email,
             (SELECT COUNT(*) FROM shows s WHERE s.theatre_id = t.id) AS shows
        FROM theatres t JOIN users u ON u.id = t.owner_id ORDER BY t.city, t.name`,
   );
   res.json({
-    theatres: rows.map((t) => ({ id: t.id, name: t.name, city: t.city, area: t.area, screens: t.screens, shows: t.shows, owner: { name: t.owner_name, email: t.owner_email } })),
+    theatres: rows.map((t) => ({ id: t.id, name: t.name, city: t.city, area: t.area, screens: t.screens, currency: t.currency, shows: t.shows, owner: { name: t.owner_name, email: t.owner_email } })),
   });
 });
 
@@ -157,12 +161,15 @@ adminRouter.post("/theatres", async (req, res) => {
   if (existing && one("SELECT 1 FROM theatres WHERE owner_id = ?", existing.id)) throw new HttpError(409, "That owner already runs a theatre.");
   if (!existing && !b.ownerPassword) throw new HttpError(400, "No account with that email yet. Set a password for the new owner.");
   const hash = existing ? null : await hashPassword(b.ownerPassword!);
+  // A new theatre in a known town takes that town's currency unless told otherwise.
+  const townCurrency = one<{ currency: string }>("SELECT currency FROM theatres WHERE city = ? COLLATE NOCASE LIMIT 1", b.city)?.currency;
+  const currency = b.currency || asCurrency(townCurrency);
 
   const id = transaction(() => {
     let ownerId = existing?.id;
     if (existing) run("UPDATE users SET role = 'owner', plus_until = NULL WHERE id = ?", existing.id);
     else ownerId = run("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, 'owner')", b.ownerName || b.name, b.ownerEmail, hash!).id;
-    return run("INSERT INTO theatres (owner_id, name, city, area, screens) VALUES (?, ?, ?, ?, ?)", ownerId!, b.name, b.city, b.area, b.screens).id;
+    return run("INSERT INTO theatres (owner_id, name, city, area, screens, currency) VALUES (?, ?, ?, ?, ?, ?)", ownerId!, b.name, b.city, b.area, b.screens, currency).id;
   });
   res.status(201).json({ id });
 });
@@ -189,13 +196,19 @@ adminRouter.get("/bookings", (_req, res) => {
 });
 
 adminRouter.get("/members", (_req, res) => {
-  const rows = all<UserRow & { bookings: number; spent: number }>(
-    `SELECT u.*, COUNT(b.id) AS bookings, COALESCE(SUM(b.total), 0) AS spent
+  const spend = new Map<number, { currency: string; amount: number }[]>();
+  for (const r of all<{ user_id: number; currency: string; amount: number }>(
+    "SELECT user_id, currency, SUM(total) AS amount FROM bookings WHERE status = 'confirmed' GROUP BY user_id, currency ORDER BY currency",
+  )) {
+    spend.set(r.user_id, [...(spend.get(r.user_id) ?? []), { currency: r.currency, amount: r.amount }]);
+  }
+  const rows = all<UserRow & { bookings: number }>(
+    `SELECT u.*, COUNT(b.id) AS bookings
        FROM users u LEFT JOIN bookings b ON b.user_id = u.id AND b.status = 'confirmed'
       WHERE u.role = 'customer' GROUP BY u.id ORDER BY u.created_at DESC`,
   );
   res.json({
-    members: rows.map((u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, plus: isPlus(u), plusUntil: u.plus_until, joined: u.created_at, bookings: u.bookings, spent: u.spent })),
+    members: rows.map((u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, plus: isPlus(u), plusUntil: u.plus_until, joined: u.created_at, bookings: u.bookings, spent: spend.get(u.id) ?? [] })),
   });
 });
 

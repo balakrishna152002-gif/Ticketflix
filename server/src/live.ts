@@ -23,9 +23,9 @@ export function subscribe(showId: number, date: string, res: Response) {
   });
 }
 
-export function publish(showId: number, date: string, taken: string[]) {
+export function publish(showId: number, date: string, payload: { taken: string[]; held: string[] }) {
   const set = channels.get(key(showId, date));
   if (!set) return;
-  const msg = `event: seats\ndata: ${JSON.stringify({ taken })}\n\n`;
+  const msg = `event: seats\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const res of set) res.write(msg);
 }

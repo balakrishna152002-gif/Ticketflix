@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, del, put, type Booking, type Movie } from "../api";
+import { api, del, put, type Booking, type Currency, type Movie } from "../api";
+import { CheckIn } from "../components/CheckIn";
 import { Toast } from "../components/Layout";
-import { clock, longDate, rupees, useMeta } from "../lib";
+import { clock, localTime, longDate, money, useMeta } from "../lib";
 
 interface OwnerData {
-  theatre: { id: number; name: string; city: string; area: string; screens: number };
+  theatre: { id: number; name: string; city: string; area: string; screens: number; currency: Currency };
   shows: { id: number; screen: number; slot: string; label: string; movie: { id: number; title: string }; todayBooked: number }[];
   movies: Movie[];
   totals: { bookings: number; revenue: number };
@@ -15,7 +16,7 @@ export function TheatrePage() {
   const meta = useMeta();
   const qc = useQueryClient();
   const [toast, setToast] = useState<string | null>(null);
-  const [tab, setTab] = useState<"schedule" | "bookings">("schedule");
+  const [tab, setTab] = useState<"checkin" | "schedule" | "bookings">("checkin");
 
   const q = useQuery({ queryKey: ["owner"], queryFn: () => api<OwnerData>("/owner/theatre") });
   const bookingsQ = useQuery({ queryKey: ["owner-bookings"], queryFn: () => api<{ bookings: Booking[] }>("/owner/bookings"), enabled: tab === "bookings" });
@@ -47,15 +48,18 @@ export function TheatrePage() {
         <div className="stat"><b>{shows.length}</b><span>shows a day</span></div>
         <div className="stat"><b>{shows.reduce((n, s) => n + s.todayBooked, 0)}</b><span>seats sold for today</span></div>
         <div className="stat"><b>{totals.bookings}</b><span>bookings, all time</span></div>
-        <div className="stat"><b>{rupees(totals.revenue)}</b><span>ticket revenue</span></div>
+        <div className="stat"><b>{money(totals.revenue, theatre.currency)}</b><span>ticket revenue</span></div>
       </div>
 
       <nav className="tabs">
+        <a href="#checkin" className={tab === "checkin" ? "active" : ""} onClick={(e) => { e.preventDefault(); setTab("checkin"); }}>Check in</a>
         <a href="#schedule" className={tab === "schedule" ? "active" : ""} onClick={(e) => { e.preventDefault(); setTab("schedule"); }}>Daily schedule</a>
         <a href="#bookings" className={tab === "bookings" ? "active" : ""} onClick={(e) => { e.preventDefault(); setTab("bookings"); }}>Bookings</a>
       </nav>
 
-      {tab === "schedule" ? (
+      {tab === "checkin" ? (
+        <CheckIn />
+      ) : tab === "schedule" ? (
         <>
           <p className="muted small" style={{ marginBottom: 16, maxWidth: "62ch" }}>
             Pick what plays in each slot. The schedule repeats every day. Slots with upcoming bookings can't be changed until those shows are done.
@@ -117,6 +121,7 @@ export function TheatrePage() {
                 <th>Movie</th>
                 <th>Seats</th>
                 <th>Customer</th>
+                <th>In</th>
                 <th className="num">Paid</th>
               </tr>
             </thead>
@@ -130,7 +135,8 @@ export function TheatrePage() {
                   <td>{b.movie.title}</td>
                   <td className="mono">{b.seats.join(" ")}</td>
                   <td>{b.customer?.name}</td>
-                  <td className="num">{b.status === "cancelled" ? "cancelled" : rupees(b.total)}</td>
+                  <td className="mono small">{b.checkedInAt ? localTime(b.checkedInAt) : "—"}</td>
+                  <td className="num">{b.status === "cancelled" ? "cancelled" : money(b.total, b.currency)}</td>
                 </tr>
               ))}
             </tbody>

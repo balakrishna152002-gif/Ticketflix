@@ -1,0 +1,10 @@
+{
+  "name": "Ticketflix",
+  "short_name": "Ticketflix",
+  "description": "Book movie tickets.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f2ede3",
+  "theme_color": "#1b1815",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

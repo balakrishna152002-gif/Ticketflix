@@ -9,11 +9,12 @@ interface AdminTheatre {
   city: string;
   area: string;
   screens: number;
+  currency: string;
   shows: number;
   owner: { name: string; email: string };
 }
 
-const blank = { name: "", city: "", area: "", screens: "2", ownerName: "", ownerEmail: "", ownerPassword: "" };
+const blank = { name: "", city: "", area: "", screens: "2", currency: "", ownerName: "", ownerEmail: "", ownerPassword: "" };
 
 export function TheatresAdmin() {
   const qc = useQueryClient();
@@ -62,6 +63,7 @@ export function TheatresAdmin() {
                   <th>Theatre</th>
                   <th>Owner</th>
                   <th className="num">Screens</th>
+                  <th>Currency</th>
                   <th />
                 </tr>
               </thead>
@@ -77,6 +79,7 @@ export function TheatresAdmin() {
                       <div className="mono small muted">{t.owner.email}</div>
                     </td>
                     <td className="num">{t.screens}</td>
+                    <td className="mono small">{t.currency}</td>
                     <td>
                       <button className="btn link" onClick={() => confirm(`Remove ${t.name} and its ${t.shows} showtimes?`) && remove.mutate(t.id)}>
                         Remove
@@ -117,10 +120,20 @@ export function TheatresAdmin() {
             <option key={c} value={c} />
           ))}
         </datalist>
-        <label className="field">
-          <span>Screens</span>
-          <input className="input" type="number" min={1} max={12} value={form.screens} onChange={set("screens")} required />
-        </label>
+        <div className="grid-2">
+          <label className="field">
+            <span>Screens</span>
+            <input className="input" type="number" min={1} max={12} value={form.screens} onChange={set("screens")} required />
+          </label>
+          <label className="field">
+            <span>Ticket prices in</span>
+            <select className="input" value={form.currency} onChange={set("currency")}>
+              <option value="">Same as the town</option>
+              <option value="INR">Rupees (₹)</option>
+              <option value="EUR">Euro (€)</option>
+            </select>
+          </label>
+        </div>
         <hr className="rule" />
         <label className="field">
           <span>Owner email</span>

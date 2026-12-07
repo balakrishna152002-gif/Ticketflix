@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type Booking } from "../../api";
-import { clock, longDate, rupees } from "../../lib";
+import { clock, longDate, money } from "../../lib";
 
 export function BookingsAdmin() {
   const { data } = useQuery({ queryKey: ["admin", "bookings"], queryFn: () => api<{ bookings: Booking[] }>("/admin/bookings") });
@@ -36,7 +36,7 @@ export function BookingsAdmin() {
                 {longDate(b.date)}, {clock(b.slot)}
               </td>
               <td className="mono small">{b.seats.join(" ")}</td>
-              <td className="num">{b.status === "cancelled" ? "cancelled" : rupees(b.total)}</td>
+              <td className="num">{b.status === "cancelled" ? "cancelled" : money(b.total, b.currency)}</td>
             </tr>
           ))}
         </tbody>

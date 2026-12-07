@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useMutation } from "@tanstack/react-query";
 import { api, type User } from "../api";
-import { longDate, rupees, useMe, useMeta, useSetMe } from "../lib";
+import { longDate, money, useCityCurrency, useMe, useMeta, useSetMe } from "../lib";
 
 export function PlusPage() {
   const { user } = useMe();
@@ -19,9 +19,12 @@ export function PlusPage() {
     },
   });
 
-  const price = meta?.plusMonthly ?? 199;
+  const currency = useCityCurrency();
+  const rates = meta?.currencies[currency];
+  const rupees = (n: number) => money(n, currency);
+  const price = rates?.plusMonthly ?? 0;
   const pct = Math.round((meta?.plusDiscount ?? 0.1) * 100);
-  const fee = meta?.feePerSeat ?? 25;
+  const fee = rates?.feePerSeat ?? 0;
 
   return (
     <div className="wrap">

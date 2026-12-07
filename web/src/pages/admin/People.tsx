@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../api";
-import { longDate, rupees } from "../../lib";
+import { api, type Amount } from "../../api";
+import { longDate, moneyList } from "../../lib";
 
 interface Member {
   id: number;
@@ -12,7 +12,7 @@ interface Member {
   plusUntil: string | null;
   joined: string;
   bookings: number;
-  spent: number;
+  spent: Amount[];
 }
 
 export function PeopleAdmin() {
@@ -57,7 +57,7 @@ export function PeopleAdmin() {
                 <td>{m.plus ? <span className="small">until {m.plusUntil && longDate(m.plusUntil)}</span> : <span className="faint">—</span>}</td>
                 <td className="mono small">{m.joined.slice(0, 10)}</td>
                 <td className="num">{m.bookings}</td>
-                <td className="num">{rupees(m.spent)}</td>
+                <td className="num">{moneyList(m.spent)}</td>
               </tr>
             ))}
           </tbody>
